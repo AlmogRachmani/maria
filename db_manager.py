@@ -1,9 +1,8 @@
 # db_manager.py
 # This file manages all interactions with the database using a class-based approach.
 #
-# הוחלף מ-SQLite ל-MySQL: כל שאר הקבצים בפרויקט (cyber_server.py, hide_png.py,
-# decode_png.py, create_tables.py) ממשיכים לעבוד בלי שינוי, כי ה-API הציבורי
-# (get_all_rows, insert_row, update_row וכו') נשאר זהה. רק המימוש הפנימי השתנה.
+# מסד נתונים MySQL. כל השאילתות עם פרמטרים (%s) כדי למנוע SQL Injection,
+# ומנעול (RLock) כי כמה threads של לקוחות ניגשים לחיבור בו-זמנית.
 
 import threading
 import mysql.connector
@@ -263,68 +262,24 @@ class DatabaseManager:
                 print(f"Column {column_name} added to table {table_name}.")
             cursor.close()
 
-    def insert_decrypted_media(self, user_id, media_type_id, path, has_hidden_data=0):
-        """
-        Insert a record into the `decrypted_media` table.
-
-        Args:
-            user_id: ID of the user
-            media_type_id: Type of media (e.g., 1 for image, 2 for video, 3 for audio)
-            path: Path to the decrypted media
-            has_hidden_data: Indicator if hidden data was found (0 or 1)
-        """
-        with self._lock:
-            tables = self.show_tables()
-            if "decrypted_media" in tables:
-                cursor = self._cursor()
-                query = """
-                    INSERT INTO decrypted_media (user_id, media_type_id, path_to_decrypted_media, has_hidden_data)
-                    VALUES (%s, %s, %s, %s)
-                """
-                cursor.execute(query, (user_id, media_type_id, path, has_hidden_data))
-                self.conn.commit()
-                cursor.close()
-                print(f"Media record inserted: User ID={user_id}, Media Type={media_type_id}, Path={path}")
-            else:
-                print("Table `decrypted_media` does not exist.")
-
-    def get_online_clients(self):
-        """Get only currently connected clients (is_online = 1)"""
+    def describe_table(self, table_name):
+        """Return the columns of a table (each row has "Field", "Type", ...)"""
         with self._lock:
             cursor = self._cursor(dictionary=True)
-            cursor.execute("SELECT * FROM clients WHERE is_online = 1")
+            cursor.execute(f"DESCRIBE {table_name}")
             rows = cursor.fetchall()
             cursor.close()
             return rows
 
-    def get_all_clients_with_stats(self):
-        """Get statistics for all clients including total uploaded files and hidden data count"""
-        with self._lock:
-            query = """
-                SELECT
-                    c.client_id,
-                    c.ip_address,
-                    c.is_online,
-                    c.last_login,
-                    COUNT(m.id) AS total_files_uploaded,
-                    SUM(CASE WHEN m.has_hidden_data = 1 THEN 1 ELSE 0 END) AS hidden_data_files_count
-                FROM clients c
-                LEFT JOIN decrypted_media m ON c.client_id = m.user_id
-                GROUP BY c.client_id
-            """
-            cursor = self._cursor(dictionary=True)
-            cursor.execute(query)
-            rows = cursor.fetchall()
-            cursor.close()
-            return rows
-
-    def set_client_online_status(self, user_id, is_online):
-        """Update active status for connected client"""
+    def add_alert(self, client_id, url):
+        """Save a URL that was found SUSPICIOUS / DANGEROUS and add 1 to the client's alert counter"""
         with self._lock:
             cursor = self._cursor()
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            query = "UPDATE clients SET is_online = %s, last_login = %s WHERE client_id = %s"
-            cursor.execute(query, (1 if is_online else 0, now, user_id))
+            cursor.execute(
+                "INSERT INTO fishing_alerts (fishing_alert_client_id, fishing_alert_single_url, fishing_alert_pcap_file_id) "
+                "VALUES (%s, %s, NULL)", (client_id, url[:255]))
+            cursor.execute(
+                "UPDATE clients SET client_total_alerts = client_total_alerts + 1 WHERE client_id = %s", (client_id,))
             self.conn.commit()
             cursor.close()
 
