@@ -2,7 +2,7 @@ import threading
 import time
 from cyber_client import Client
 
-NUM_OF_CLIENTS = 10     # X - how many clients run at the same time
+NUM_OF_CLIENTS = 250    # X - how many clients run at the same time
 
 
 def run_client():
